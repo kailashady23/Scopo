@@ -192,6 +192,25 @@ nav button[aria-current="page"]{background:var(--grad);color:#fff}
 .ev-t{display:flex;flex-direction:column;gap:2px}
 .ev-t b{font-size:14.5px;overflow-wrap:anywhere}
 .ev-t span{color:var(--muted);font-size:12.5px}
+.vw{display:flex;margin-bottom:12px}
+.vw button{flex:1;padding:8px 4px;font-size:13px;text-align:center}
+.vw button.on{background:var(--grad);color:#fff}
+.row-ev{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--c);border-radius:12px;padding:10px 12px;margin-bottom:8px;cursor:pointer;color:var(--ink)}
+.row-ev .rt{color:var(--muted);font-size:12px;min-width:64px;padding-top:2px}
+.row-ev .rn{display:flex;flex-direction:column;min-width:0}
+.row-ev b{font-size:14px;overflow-wrap:anywhere}
+.row-ev small{color:var(--muted);font-size:12px}
+.wk{margin-bottom:12px}
+.wk-h{display:block;width:100%;text-align:left;background:none;border:0;color:var(--ink);font-weight:800;font-size:14px;padding:6px 2px;cursor:pointer;margin-bottom:4px}
+.wk.is-today .wk-h{color:var(--accent)}
+.wk-free{color:var(--muted);font-size:12.5px;padding:2px 4px 6px}
+.tl{position:relative;margin:10px 0 18px}
+.tl-h{position:absolute;left:0;right:0;border-top:1px solid var(--line)}
+.tl-h span{position:absolute;top:-8px;font-size:11px;color:var(--muted);width:46px;background:var(--bg)}
+.tl-c{position:absolute;left:54px;right:0;top:0;bottom:0}
+.tl-ev{position:absolute;display:flex;flex-direction:column;align-items:flex-start;text-align:left;background:color-mix(in srgb,var(--c) 24%,#141417);border:0;border-left:3px solid var(--c);border-radius:10px;padding:4px 7px;color:var(--ink);cursor:pointer;overflow:hidden;font-size:12px}
+.tl-ev b{font-size:12.5px;overflow-wrap:anywhere}
+.tl-ev span{color:var(--muted);font-size:11px}
 </style>
 </head>
 <body>
@@ -407,7 +426,7 @@ function renderGoals(){
 }
 
 // ---------- Calendar (month grid, events, deadlines, monthly goals) ----------
-let cal = {y: now.getFullYear(), m: now.getMonth(), sel: dayKey()};
+let cal = {view: 'week', y: now.getFullYear(), m: now.getMonth(), sel: dayKey(), focus: null};
 const EV_TYPES = ['Personal','Work','Travel','Learning','Health','Other'];
 const EV_COLOR = {Personal: '#ff5a4e', Work: '#b38cff', Travel: '#4fc3c7', Learning: '#f6b94e', Health: '#ff8a65', Other: '#8e8e97'};
 const addDays = (key, n) => { const [y, m, d] = key.split('-').map(Number); return dayKey(new Date(y, m - 1, d + n)); };
@@ -419,7 +438,7 @@ const todosOn = key => S.quick.filter(q => !q.archived && q.date === key);
 function evCard(e){
   const c = EV_COLOR[e.type] || EV_COLOR.Other;
   const when = e.allDay ? 'All day' : `${fmtTime(e.start)}${e.end ? ' – ' + fmtTime(e.end) : ''}`;
-  return `<div class="ev" style="--c:${c}">
+  return `<div class="ev" id="ev-${e.id}" style="--c:${c}">
     <div class="ev-t"><b>${esc(e.title)}</b><span>${esc(when)}${e.place ? ' · ' + esc(e.place) : ''}</span></div>
     <details class="more-d"><summary>Edit</summary>
       <div class="panel">
@@ -473,7 +492,92 @@ function icsText(){
   return L.join('\r\n');
 }
 
-function renderCalendar(){
+const HOUR = 52;
+const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+function setSel(key){ cal.sel = key; cal.y = +key.slice(0, 4); cal.m = +key.slice(5, 7) - 1; }
+function weekStartKey(key){ const [y, m, d] = key.split('-').map(Number); return addDays(key, -new Date(y, m - 1, d).getDay()); }
+function itemsOn(key){
+  const out = [];
+  S.events.filter(e => e.date === key).forEach(e => out.push({id: e.id, allDay: e.allDay, s: e.start || '', t: e.allDay ? 'All day' : fmtTime(e.start), title: e.title, sub: e.place || e.type, c: EV_COLOR[e.type] || EV_COLOR.Other}));
+  deadlinesOn(key).forEach(g => out.push({id: '', allDay: true, s: '', t: 'Deadline', title: g.name, sub: g.priority || '', c: '#ff6b6b'}));
+  todosOn(key).forEach(q => out.push({id: '', allDay: true, s: '', t: 'Reminder', title: q.text, sub: q.done ? 'done' : '', c: '#8e8e97'}));
+  return out.sort((a, b) => (a.allDay ? '' : a.s || '99:99').localeCompare(b.allDay ? '' : b.s || '99:99'));
+}
+function rowHTML(it, key){
+  return `<button class="row-ev" style="--c:${it.c}" data-goday="${key}" data-focus="${it.id || ''}">
+    <span class="rt">${esc(it.allDay ? it.t : it.t)}</span>
+    <span class="rn"><b>${esc(it.title)}</b>${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span></button>`;
+}
+function layoutDay(list){
+  list.sort((a, b) => a.s - b.s || b.e - a.e);
+  const ends = [];
+  list.forEach(it => { let c = 0; while (ends[c] && ends[c] > it.s) c++; it.c = c; ends[c] = it.e; });
+  const n = Math.max(1, ends.length);
+  list.forEach(it => { it.w = 100 / n; it.l = it.c * 100 / n; });
+  return list;
+}
+function eventForm(){
+  const sel = cal.sel;
+  return `<form class="form" id="addEvent">
+      <div class="line"><input class="txt" name="title" placeholder="Add an event" required><button class="btn" type="submit">Add</button></div>
+      <details class="more"><summary>More options</summary>
+        <div class="grid2">
+          <div><label class="lbl">Date</label><input class="txt" type="date" name="date" value="${sel}"></div>
+          <div><label class="lbl">Type</label><select class="txt" name="type">${EV_TYPES.map(x => `<option ${x === 'Personal' ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+          <div><label class="lbl">Start</label><input class="txt" type="time" name="start"></div>
+          <div><label class="lbl">End</label><input class="txt" type="time" name="end"></div>
+          <div class="full"><label class="lbl" style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="allDay"> All day</label></div>
+          <div class="full"><label class="lbl">Place</label><input class="txt" name="place" placeholder="Optional"></div>
+          <div class="full"><label class="lbl">Notes</label><textarea class="txt" name="notes" placeholder="Optional"></textarea></div>
+        </div>
+      </details>
+    </form>`;
+}
+function exportBox(){
+  return `<details class="arch"><summary>Export all events and deadlines (.ics)</summary>
+      <div style="margin-top:10px;display:grid;gap:8px">
+        <p class="sub" style="margin:0">Opens in Apple Calendar, Outlook, or Google Calendar (Settings → Import). Each event includes a reminder 15 minutes before.</p>
+        <button class="btn ghost" id="icsBtn">Download calendar file</button>
+      </div></details>`;
+}
+function dayBody(){
+  const key = cal.sel;
+  const its = itemsOn(key);
+  const allDay = its.filter(i => i.allDay);
+  const timed = S.events.filter(e => e.date === key && !e.allDay).map(e => {
+    const s = toMin(e.start || '09:00'); let en = e.end ? toMin(e.end) : s + 60; if (en <= s) en = s + 30;
+    return {s, e: en, ev: e};
+  });
+  layoutDay(timed);
+  const hours = Array.from({length: 24}, (_, h) => `<div class="tl-h" style="top:${h * HOUR}px"><span>${new Date(2000, 0, 1, h).toLocaleTimeString('en-CA', {hour: 'numeric'})}</span></div>`).join('');
+  const blocks = timed.map(t => `<button class="tl-ev" data-focus="${t.ev.id}" style="top:${t.s / 60 * HOUR}px;height:${Math.max(26, (t.e - t.s) / 60 * HOUR - 3)}px;left:${t.l}%;width:calc(${t.w}% - 4px);--c:${EV_COLOR[t.ev.type] || EV_COLOR.Other}"><b>${esc(t.ev.title)}</b><span>${esc(fmtTime(t.ev.start || '09:00'))}</span></button>`).join('');
+  const evs = evsOn(key);
+  return `${eventForm()}
+    ${allDay.length ? `<div class="group-h">All day and due</div>${allDay.map(i => rowHTML(i, key)).join('')}` : ''}
+    <div class="tl" style="height:${24 * HOUR}px">${hours}<div class="tl-c">${blocks}</div></div>
+    <div class="group-h">Events</div>
+    ${evs.length ? evs.map(evCard).join('') : '<div class="empty" style="padding:10px">No events.</div>'}`;
+}
+function weekBody(){
+  const start = weekStartKey(cal.sel), today = dayKey();
+  return Array.from({length: 7}, (_, i) => addDays(start, i)).map(k => {
+    const its = itemsOn(k);
+    const lab = new Date(k + 'T12:00:00').toLocaleDateString('en-CA', {weekday: 'long', month: 'short', day: 'numeric'});
+    return `<div class="wk ${k === today ? 'is-today' : ''}"><button class="wk-h" data-goday="${k}" data-focus="">${esc(lab)}${k === today ? ' · Today' : ''}</button>
+      ${its.length ? its.map(i => rowHTML(i, k)).join('') : '<div class="wk-free">Nothing planned</div>'}</div>`;
+  }).join('');
+}
+function agendaBody(){
+  const today = dayKey(); let html = '';
+  for (let i = 0; i < 60; i++){
+    const k = addDays(today, i), its = itemsOn(k);
+    if (!its.length) continue;
+    const label = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : new Date(k + 'T12:00:00').toLocaleDateString('en-CA', {weekday: 'long', month: 'long', day: 'numeric'});
+    html += `<div class="group-h">${esc(label)}</div>${its.map(x => rowHTML(x, k)).join('')}`;
+  }
+  return html || '<div class="empty">Nothing scheduled in the next 60 days.</div>';
+}
+function monthBody(){
   const first = new Date(cal.y, cal.m, 1).getDay();
   const days = new Date(cal.y, cal.m + 1, 0).getDate();
   const cells = [];
@@ -492,62 +596,44 @@ function renderCalendar(){
     <div class="cal-g">${cells.map(k => k
       ? `<button class="cal-d ${k === today ? 'today' : ''} ${k === cal.sel ? 'sel' : ''}" data-day="${k}"><b>${+k.slice(8)}</b><span class="dots">${dots(k)}</span></button>`
       : '<span class="cal-d off"></span>').join('')}</div>`;
-
-  const sel = cal.sel;
-  const timed = evsOn(sel).filter(e => !e.allDay);
-  const allDay = evsOn(sel).filter(e => e.allDay);
-  const dl = deadlinesOn(sel);
-  const td = todosOn(sel);
-  const agenda = (allDay.length || timed.length || dl.length || td.length)
-    ? [
-        ...allDay.map(evCard),
-        ...timed.map(evCard),
-        ...dl.map(g => `<div class="ev" style="--c:#ff6b6b"><div class="ev-t"><b>Deadline: ${esc(g.name)}</b><span>${esc(g.priority || '')} · ${esc(g.type || 'Other')}</span></div></div>`),
-        ...td.map(q => `<div class="ev" style="--c:#8e8e97"><div class="ev-t"><b>${esc(q.text)}</b><span>Reminder from Today${q.done ? ' · done' : ''}</span></div></div>`)
-      ].join('')
-    : '<div class="empty" style="padding:10px">Nothing on this day.</div>';
-
-  const selLabel = new Date(sel + 'T12:00:00').toLocaleDateString('en-CA', {weekday: 'long', month: 'long', day: 'numeric'});
+  const its = itemsOn(cal.sel);
+  const selLabel = new Date(cal.sel + 'T12:00:00').toLocaleDateString('en-CA', {weekday: 'long', month: 'long', day: 'numeric'});
   const monthKey = `${cal.y}-${pad(cal.m + 1)}`;
   const list = S.months.filter(m => m.month === monthKey);
   const yearly = S.goals.filter(g => g.year === cal.y);
   const linkSel = `<div><label class="lbl">Linked yearly goal</label><select class="txt" name="goal"><option value="">None</option>${yearly.map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('')}</select></div>`;
-
-  document.getElementById('view').innerHTML = `
-    <div class="cal-top">
-      <button class="chip" data-calnav="-1" aria-label="Previous month">‹</button>
-      <h1 style="margin:0;font-size:20px">${MON[cal.m]} ${cal.y}</h1>
-      <button class="chip" data-calnav="1" aria-label="Next month">›</button>
-      <button class="chip" data-calnav="0" style="margin-left:auto">Today</button>
-    </div>
-    <div class="card" style="padding:10px">${grid}</div>
-
-    <div class="group-h" style="margin-top:14px">${esc(selLabel)}</div>
-    <form class="form" id="addEvent">
-      <div class="line"><input class="txt" name="title" placeholder="Add an event" required><button class="btn" type="submit">Add</button></div>
-      <details class="more"><summary>More options</summary>
-        <div class="grid2">
-          <div><label class="lbl">Date</label><input class="txt" type="date" name="date" value="${sel}"></div>
-          <div><label class="lbl">Type</label><select class="txt" name="type">${EV_TYPES.map(x => `<option ${x === 'Personal' ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
-          <div><label class="lbl">Start</label><input class="txt" type="time" name="start"></div>
-          <div><label class="lbl">End</label><input class="txt" type="time" name="end"></div>
-          <div class="full"><label class="lbl" style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="allDay"> All day</label></div>
-          <div class="full"><label class="lbl">Place</label><input class="txt" name="place" placeholder="Optional"></div>
-          <div class="full"><label class="lbl">Notes</label><textarea class="txt" name="notes" placeholder="Optional"></textarea></div>
-        </div>
-      </details>
-    </form>
-    ${agenda}
-    <details class="arch"><summary>Export all events and deadlines (.ics)</summary>
-      <div style="margin-top:10px;display:grid;gap:8px">
-        <p class="sub" style="margin:0">Opens in Apple Calendar, Outlook, or Google Calendar (Settings → Import). Each event includes a reminder 15 minutes before.</p>
-        <button class="btn ghost" id="icsBtn">Download calendar file</button>
-      </div>
-    </details>
-
+  return `<div class="card" style="padding:10px">${grid}</div>
+    <div class="group-h">${esc(selLabel)}</div>
+    ${eventForm()}
+    ${its.length ? its.map(i => rowHTML(i, cal.sel)).join('') : '<div class="empty" style="padding:10px">Nothing on this day.</div>'}
+    ${exportBox()}
     <div class="group-h" style="margin-top:22px">Monthly goals · ${MON[cal.m]}</div>
     ${addForm('addMonth', 'This month’s goal', linkSel)}
     ${list.length ? list.map(m => { const g = yearly.find(x => x.id === m.goal); return itemCard('month', m, g ? 'For: ' + esc(g.name) : 'Monthly goal'); }).join('') : `<div class="empty">Nothing planned for ${MON[cal.m]} yet.</div>`}`;
+}
+function renderCalendar(){
+  const seg = [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['agenda', 'Agenda']]
+    .map(([k, l]) => `<button class="${cal.view === k ? 'on' : ''}" data-view="${k}">${l}</button>`).join('');
+  const s0 = weekStartKey(cal.sel), s1 = addDays(s0, 6);
+  const a = new Date(s0 + 'T12:00:00'), b = new Date(s1 + 'T12:00:00');
+  const titles = {
+    day: new Date(cal.sel + 'T12:00:00').toLocaleDateString('en-CA', {weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'}),
+    week: a.toLocaleDateString('en-CA', {month: 'short', day: 'numeric'}) + ' – ' + (a.getMonth() === b.getMonth() ? b.getDate() : b.toLocaleDateString('en-CA', {month: 'short', day: 'numeric'})),
+    month: `${MON[cal.m]} ${cal.y}`,
+    agenda: 'Next 60 days'
+  };
+  const nav = cal.view === 'agenda' ? '' : '<button class="chip" data-calnav="-1" aria-label="Previous">‹</button><button class="chip" data-calnav="1" aria-label="Next">›</button>';
+  const body = cal.view === 'day' ? dayBody() : cal.view === 'week' ? weekBody() : cal.view === 'agenda' ? agendaBody() : monthBody();
+  document.getElementById('view').innerHTML = `
+    <div class="cal-top"><h1 style="margin:0;font-size:19px">${esc(titles[cal.view])}</h1>
+      <div style="margin-left:auto;display:flex;gap:6px">${nav}<button class="chip" data-calnav="0">Today</button></div></div>
+    <div class="seg vw" role="tablist">${seg}</div>
+    ${body}`;
+  if (cal.focus){
+    const el = document.getElementById('ev-' + cal.focus);
+    if (el){ const det = el.querySelector('details'); if (det) det.open = true; el.scrollIntoView({block: 'center', behavior: 'smooth'}); }
+    cal.focus = null;
+  }
 }
 
 // ---------- Today (quick reminders) ----------
@@ -777,10 +863,20 @@ document.addEventListener('click', e => {
   if (!t) return;
   const d = t.dataset;
   if (d.tab){ tab = d.tab; openNote = null; render(); window.scrollTo(0, 0); return; }
-  if (d.day){ cal.sel = d.day; render(); return; }
+  if (d.day){ setSel(d.day); render(); return; }
+  if (d.view){ cal.view = d.view; render(); return; }
+  if (d.focus !== undefined){
+    if (d.goday){ setSel(d.goday); cal.view = 'day'; }
+    cal.focus = d.focus || null; render(); return;
+  }
   if (d.calnav !== undefined){
-    if (d.calnav === '0'){ const n = new Date(); cal = {y: n.getFullYear(), m: n.getMonth(), sel: dayKey(n)}; }
-    else { const x = new Date(cal.y, cal.m + (+d.calnav), 1); cal.y = x.getFullYear(); cal.m = x.getMonth(); cal.sel = dayKey(x); }
+    if (d.calnav === '0') setSel(dayKey());
+    else {
+      const n = +d.calnav;
+      if (cal.view === 'month'){ const x = new Date(cal.y, cal.m + n, 1); setSel(dayKey(x)); }
+      else if (cal.view === 'week') setSel(addDays(cal.sel, 7 * n));
+      else setSel(addDays(cal.sel, n));
+    }
     render(); return;
   }
   if (d.evdel){ if (!confirm('Delete this event?')) return; S.events = S.events.filter(x => x.id !== d.evdel); save(); render(); return; }
